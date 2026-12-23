@@ -5,15 +5,14 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>MP3 Tagger</title>
 <style>
-:root{--bg:#e9ecf0;--panel:#fff;--ink:#1b2230;--mute:#667085;--line:#d5dae2;--acc:#1f4fd8;--accink:#fff;--sel:#e3ebff;--bad:#b42318;color-scheme:light}
-@media(prefers-color-scheme:dark){:root{--bg:#12161d;--panel:#1a2029;--ink:#e6e9ef;--mute:#94a0b4;--line:#2b3340;--acc:#7da2ff;--accink:#0d1426;--sel:#222d47;--bad:#ff8a80;color-scheme:dark}}
+:root{--bg:#262626;--panel:#1d1d1d;--ink:#eee;--mute:#999;--line:#383838;--acc:#f0a030;--accink:#1d1d1d;--sel:#4a3a1c;--bad:#b42318;color-scheme:dark}
 *{box-sizing:border-box}
 body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif;height:100vh;display:flex;flex-direction:column}
 header{padding:10px 16px;background:var(--panel);border-bottom:1px solid var(--line);display:flex;gap:16px;align-items:center;flex-wrap:wrap}
 h1{font-size:16px;margin:0;font-weight:650}
 #crumbs button{background:none;border:0;color:var(--acc);cursor:pointer;padding:2px 4px;font:inherit}
 #crumbs span{color:var(--mute)}
-main{flex:1;display:grid;grid-template-columns:minmax(0,1.3fr) minmax(340px,1fr);gap:12px;padding:12px;min-height:0}
+main{flex:1;display:grid;grid-template-columns:150px minmax(0,1.6fr) minmax(320px,1fr);gap:12px;padding:12px;min-height:0}
 @media(max-width:900px){main{grid-template-columns:1fr;overflow:auto}body{height:auto}}
 section,aside{background:var(--panel);border:1px solid var(--line);border-radius:8px;overflow:auto;min-height:0}
 .bar{display:flex;gap:10px;align-items:center;padding:8px 12px;border-bottom:1px solid var(--line);position:sticky;top:0;background:var(--panel)}
@@ -49,70 +48,121 @@ details table td{padding:2px 6px;font-size:12px;max-width:none;white-space:norma
 #toast{position:fixed;bottom:16px;left:50%;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:8px 16px;border-radius:6px;opacity:0;transition:opacity .2s;pointer-events:none}
 #toast.show{opacity:1}#toast.err{background:var(--bad);color:#fff}
 .empty{padding:40px 20px;text-align:center;color:var(--mute)}
+#nav{display:flex;flex-direction:column;padding:8px}#nav button{background:none;border:0;text-align:left;padding:8px 10px;cursor:pointer;color:var(--acc)}#nav button.on{background:var(--sel);color:var(--ink)}
+#q{margin-left:auto;width:260px!important}.bar{z-index:1;flex-wrap:wrap}.bar button.l{background:none;border:0;cursor:pointer;color:var(--acc);padding:0 2px}.bar button.l.on{color:var(--ink);text-decoration:underline}
+#cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:12px;padding:12px}.card{background:none;border:0;padding:0;text-align:left;cursor:pointer;overflow:hidden}
+.card img,.card i{width:100%;aspect-ratio:1;object-fit:cover;background:var(--bg);display:block;border-radius:4px}th[data-s]{cursor:pointer}
+@media(max-width:900px){#nav{flex-direction:row;flex-wrap:wrap}}
 </style>
 </head>
 <body>
-<header><h1>MP3 Tagger</h1><nav id="crumbs"></nav></header>
+<header><h1>MP3 Tagger</h1><nav id="crumbs"></nav><input type="text" id="q" placeholder="Search title, artist, album, genre"></header>
 <main>
+<nav id="nav"></nav>
 <section>
-  <div class="bar"><label class="chk"><input type="checkbox" id="multi"> Select multiple</label><button class="b" id="all" hidden>Select all</button><button class="b" id="none" hidden>Deselect all</button><span class="mute" id="count"></span></div>
-  <table><thead><tr><th></th><th>#</th><th>Title</th><th>Artist</th><th>Album</th><th>File</th></tr></thead><tbody id="rows"></tbody></table>
+  <div class="bar"><button class="b" id="all">Select all</button><button class="b" id="none">Clear</button><button class="b" id="rescan">Rescan library</button><span id="letters"></span><span class="mute" id="count"></span></div>
+  <div id="cards"></div>
+  <table><thead><tr id="head"><th></th><th data-s="track">#</th><th data-s="title">Title</th><th data-s="artist">Artist</th><th data-s="album">Album</th><th data-s="year">Year</th><th data-s="genres">Genre</th><th data-s="name">File</th></tr></thead><tbody id="rows"></tbody></table>
 </section>
-<aside><div id="ed"><div class="empty">Select one or more files to edit their tags.<br>Turn on Select multiple to pick several.</div></div></aside>
+<aside><div id="ed"><div class="empty">Select one or more files to edit their tags.<br>Cmd/Ctrl-click to add songs, Shift-click for a range.</div></div></aside>
 </main>
 <div id="toast"></div>
 <script>
 const FIELDS=[['title','Title','w'],['artist','Artist'],['albumartist','Album artist'],['album','Album','w'],['date','Year / date'],['genre','Genre'],['track','Track'],['disc','Disc'],['composer','Composer'],['bpm','BPM'],['grouping','Grouping'],['publisher','Publisher']];
 const $=s=>document.querySelector(s);
-let multi=false,cwd='',files=[],sel=new Set(),last=null,dirty=new Set(),tags=[];
+let cwd='',files=[],sel=new Set(),last=null,dirty=new Set(),tags=[];
 const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 function toast(m,err){const t=$('#toast');t.textContent=m;t.className='show'+(err?' err':'');clearTimeout(toast.h);toast.h=setTimeout(()=>t.className='',2800)}
 async function api(u,o){const r=await fetch(u,o);if(!r.ok)throw new Error((await r.text()).replace(/<[^>]+>/g,'').trim().slice(0,160)||r.status);return r.json()}
 const post=(u,b)=>api(u,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b)});
 
-async function go(path){
-  try{const d=await api('/api/list?path='+encodeURIComponent(path));
-    cwd=d.path;files=d.files;sel.clear();last=null;renderList(d.dirs);editor();
-  }catch(e){toast(e.message,1)}
+const VIEWS=['Songs','Artists','Albums','Genres','Folders'];
+let lib=[],view='Songs',pick={},letter='',sort='title',asc=1,dirs=[],ver=Date.now();
+const who=t=>t.albumartist||t.artist||'Unknown artist';
+const alb=t=>t.album||'Unknown album';
+const gen=t=>t.genres&&t.genres.length?t.genres:['No genre'];
+const cmp=(a,b)=>String(a??'').localeCompare(String(b??''),undefined,{numeric:true,sensitivity:'base'});
+const albumOrder=(a,b)=>cmp(alb(a),alb(b))||cmp(a.disc,b.disc)||cmp(a.track,b.track);
+
+async function loadLib(rescan){
+  const d=await api('/api/library'+(rescan?'?rescan=1':''));
+  if(d.running){$('#count').textContent=`Scanning library… ${d.done} songs`;await new Promise(r=>setTimeout(r,1500));return loadLib()}
+  lib=d.tracks;
 }
-function crumbs(){
-  const parts=cwd?cwd.split('/'):[];let acc='';
-  $('#crumbs').innerHTML='<button data-p="">Music</button>'+parts.map(p=>{acc+=(acc?'/':'')+p;return `<span>/</span><button data-p="${esc(acc)}">${esc(p)}</button>`}).join('');
+async function loadDir(path){const d=await api('/api/list?path='+encodeURIComponent(path));cwd=d.path;dirs=d.dirs;files=d.files}
+function show(v,p={}){view=v;pick=p;letter='';sel.clear();last=null;if(p.album!==undefined){sort='track';asc=1}else if(v==='Songs'){sort='title';asc=1}renderList();editor()}
+async function go(path){try{await loadDir(path);show('Folders')}catch(e){toast(e.message,1)}}
+async function reload(){
+  const keep=new Set(sel);ver=Date.now();
+  view==='Folders'?await loadDir(cwd):await loadLib();
+  sel=keep;renderList();editor();
 }
-$('#crumbs').onclick=e=>{if(e.target.dataset.p!==undefined)go(e.target.dataset.p)};
-function renderList(dirs){
-  crumbs();
+function card(label,sub,cover,data){
+  return `<button class="card" data-go="${esc(JSON.stringify(data))}">${cover?`<img loading="lazy" alt="" src="/api/cover?path=${encodeURIComponent(cover.path)}&t=${ver}">`:'<i></i>'}<div>${esc(label)}</div><div class="mute">${esc(sub)}</div></button>`;
+}
+function group(list,key){const m=new Map();list.forEach(t=>[].concat(key(t)).forEach(k=>{m.has(k)||m.set(k,[]);m.get(k).push(t)}));return [...m].sort((a,b)=>cmp(a[0],b[0]))}
+const albumCards=list=>group(list,t=>JSON.stringify([who(t),alb(t)])).map(([k,ts])=>{const [ar,al]=JSON.parse(k);return [al,card(al,`${ar}, ${ts.length} songs`,ts.find(t=>t.has_cover),{v:'Albums',artist:ar,album:al})]});
+
+function renderList(){
+  const q=$('#q').value.trim().toLowerCase(),folder=view==='Folders';
+  $('#nav').innerHTML=VIEWS.map(v=>`<button data-v="${v}" class="${v===view?'on':''}">${v}</button>`).join('');
+  folder?crumbs():$('#crumbs').textContent=[view,pick.artist,pick.album,pick.genre].filter(x=>x!==undefined).join(' / ');
+  let cards=[],list=[],table=true,abc=false;
+  if(folder)list=files;
+  else{
+    list=lib.filter(t=>(pick.artist===undefined||who(t)===pick.artist)&&(pick.album===undefined||alb(t)===pick.album)&&(pick.genre===undefined||gen(t).includes(pick.genre))&&(!q||[t.title,t.artist,t.albumartist,t.album,t.name,...t.genres].join(' ').toLowerCase().includes(q)));
+    const top=pick.artist===undefined&&pick.album===undefined&&pick.genre===undefined;
+    if(top&&view==='Artists'){cards=group(list,who).map(([a,ts])=>[a,card(a,`${ts.length} songs`,ts.find(t=>t.has_cover),{v:view,artist:a})]);table=false;abc=true}
+    else if(top&&view==='Genres'){cards=group(list,gen).map(([g,ts])=>[g,card(g,`${ts.length} songs`,ts.find(t=>t.has_cover),{v:view,genre:g})]);table=false;abc=true}
+    else if(top&&view==='Albums'){cards=albumCards(list);table=false;abc=true}
+    else{if(pick.album===undefined&&(pick.artist!==undefined||pick.genre!==undefined))cards=albumCards(list);abc=top}
+  }
+  const first=s=>/^[a-z]/i.test((s||'').normalize('NFD'))?s.normalize('NFD')[0].toUpperCase():'#';
+  $('#letters').innerHTML=abc?['',..."#ABCDEFGHIJKLMNOPQRSTUVWXYZ"].map(l=>`<button class="l ${l===letter?'on':''}" data-l="${l}">${l||'All'}</button>`).join(''):'';
+  if(letter){cards=cards.filter(c=>first(c[0])===letter);if(table)list=list.filter(t=>first(t.title||t.name)===letter)}
+  $('#cards').innerHTML=cards.map(c=>c[1]).join('');
+  document.querySelector('section table').hidden=!table;
+  if(!folder){
+    const key=t=>sort==='genres'?gen(t)[0]:t[sort];
+    files=table?[...list].sort((a,b)=>asc*(sort==='track'?albumOrder(a,b):cmp(key(a),key(b))||albumOrder(a,b))):[];
+    sel=new Set(files.filter(f=>sel.has(f.path)).map(f=>f.path));
+  }
   let h='';
-  if(cwd)h+=`<tr class="d" data-p="${esc(cwd.split('/').slice(0,-1).join('/'))}"><td></td><td colspan="5">..</td></tr>`;
-  (dirs||[]).forEach(d=>h+=`<tr class="d" data-p="${esc(d.path)}"><td></td><td colspan="5">${esc(d.name)}/</td></tr>`);
-  files.forEach((f,i)=>h+=`<tr class="f ${sel.has(f.path)?'on':''}" data-i="${i}"><td><input type="checkbox" ${sel.has(f.path)?'checked':''} tabindex="-1"></td><td>${esc(f.track)}</td><td>${esc(f.title)}</td><td>${esc(f.artist)}</td><td>${esc(f.album)}</td><td class="mute">${esc(f.name)}</td></tr>`);
-  if(!h)h='<tr><td colspan="6" class="empty">No folders or MP3 files here.</td></tr>';
-  $('#rows').innerHTML=h;
-  $('#count').textContent=files.length?`${sel.size} of ${files.length} selected`:'';
+  if(folder){
+    if(cwd)h+=`<tr class="d" data-p="${esc(cwd.split('/').slice(0,-1).join('/'))}"><td></td><td colspan="7">..</td></tr>`;
+    dirs.forEach(d=>h+=`<tr class="d" data-p="${esc(d.path)}"><td></td><td colspan="7">${esc(d.name)}/</td></tr>`);
+  }
+  files.forEach((f,i)=>h+=`<tr class="f ${sel.has(f.path)?'on':''}" data-i="${i}"><td><input type="checkbox" ${sel.has(f.path)?'checked':''} tabindex="-1"></td><td>${esc(f.track)}</td><td>${esc(f.title)}</td><td>${esc(f.artist)}</td><td>${esc(f.album)}</td><td>${esc(f.year)}</td><td>${esc((f.genres||[]).join(', '))}</td><td class="mute">${esc(f.name)}</td></tr>`);
+  $('#rows').innerHTML=h||'<tr><td colspan="8" class="empty">No songs here.</td></tr>';
+  $('#count').textContent=table?`${sel.size} of ${files.length} selected`:`${cards.length} ${view.toLowerCase()}`;
 }
-let dirsCache=[];
+$('#nav').onclick=e=>{const v=e.target.dataset.v;if(!v)return;$('#q').value='';v==='Folders'?go(''):show(v)};
+$('#cards').onclick=e=>{const c=e.target.closest('[data-go]');if(!c)return;const {v,...p}=JSON.parse(c.dataset.go);$('#q').value='';show(v,p)};
+$('#letters').onclick=e=>{if(e.target.dataset.l!==undefined){letter=e.target.dataset.l;renderList();editor()}};
+$('#head').onclick=e=>{const k=e.target.dataset.s;if(!k||view==='Folders')return;asc=sort===k?-asc:1;sort=k;renderList()};
+let typing;$('#q').oninput=()=>{clearTimeout(typing);typing=setTimeout(()=>{if(view==='Folders')view='Songs';renderList();editor()},250)};
+$('#rescan').onclick=async()=>{try{await loadLib(true);show(view==='Folders'?'Songs':view)}catch(e){toast(e.message,1)}};
 $('#rows').onclick=e=>{
   const tr=e.target.closest('tr');if(!tr)return;
   if(tr.classList.contains('d'))return go(tr.dataset.p);
+  if(!tr.dataset.i)return;
   const i=+tr.dataset.i,p=files[i].path;
-  if(!multi){const only=sel.size===1&&sel.has(p);sel.clear();if(!only)sel.add(p)}
-  else if(e.shiftKey&&last!==null){const [a,b]=[Math.min(last,i),Math.max(last,i)];for(let k=a;k<=b;k++)sel.add(files[k].path)}
-  else{sel.has(p)?sel.delete(p):sel.add(p)}
+  if(e.shiftKey&&last!==null){for(let k=Math.min(last,i);k<=Math.max(last,i);k++)sel.add(files[k].path)}
+  else if(e.metaKey||e.ctrlKey||e.target.tagName==='INPUT'){sel.has(p)?sel.delete(p):sel.add(p)}
+  else sel=new Set([p]);
   last=i;refreshRows();editor();
 };
 function refreshRows(){
   document.querySelectorAll('#rows tr.f').forEach(tr=>{const on=sel.has(files[+tr.dataset.i].path);tr.classList.toggle('on',on);tr.querySelector('input').checked=on});
   $('#count').textContent=`${sel.size} of ${files.length} selected`;
 }
-$('#multi').onchange=e=>{multi=e.target.checked;$('#all').hidden=$('#none').hidden=!multi;
-  if(!multi&&sel.size>1){const f=selPaths()[0];sel.clear();sel.add(f);refreshRows();editor()}};
 $('#all').onclick=()=>{files.forEach(f=>sel.add(f.path));refreshRows();editor()};
 $('#none').onclick=()=>{sel.clear();refreshRows();editor()};
 
 function selPaths(){return files.filter(f=>sel.has(f.path)).map(f=>f.path)}
 async function editor(){
   const paths=selPaths(),ed=$('#ed');dirty.clear();
-  if(!paths.length){ed.innerHTML='<div class="empty">Select one or more files to edit their tags.<br>Turn on Select multiple to pick several.</div>';return}
+  if(!paths.length){ed.innerHTML='<div class="empty">Select one or more files to edit their tags.<br>Cmd/Ctrl-click to add songs, Shift-click for a range.</div>';return}
   try{tags=await post('/api/tags/read',{paths})}catch(e){return toast(e.message,1)}
   const multi=paths.length>1,one=tags[0];
   const val=k=>{const s=new Set(tags.map(t=>t[k]));return s.size===1?[...s][0]:null};
@@ -131,8 +181,7 @@ async function editor(){
     h+=`<label class="w">Custom fields (one per line, NAME=value)<textarea data-k="__custom" rows="3">${esc(Object.entries(one.custom).map(([a,b])=>a+'='+b).join('\n'))}</textarea></label>
     <details><summary>All frames in this file (${one.frames.length})</summary><table>${one.frames.map(f=>`<tr><td><b>${f.id}</b></td><td>${esc(f.text)}</td></tr>`).join('')}</table></details>`;
   }
-  h+=`<button class="b" id="mb">Fill empty fields from MusicBrainz</button><div id="mb-res"></div>`;
-  h+=`<button class="b" id="ren">Rename file to Track - Artist - Title</button><button class="b" id="wipe">Clear comment, lyrics &amp; custom fields</button><button class="b p" id="save" disabled>Save changes</button>`;
+  h+=`<button class="b p" id="save" disabled>Save changes</button>`;
   ed.innerHTML=h;bindEditor(paths,multi);setCover(paths[0]);
 }
 function setCover(p){
@@ -152,37 +201,18 @@ function bindEditor(paths,multi){
     dirty.forEach(k=>{const v=document.querySelector(`[data-k="${k}"]`).value;
       if(k==='__custom'){custom={};v.split('\n').forEach(l=>{const i=l.indexOf('=');if(i>0)custom[l.slice(0,i).trim()]=l.slice(i+1).trim()})}
       else fields[k]=v.trim()});
+    if(paths.length>1&&!confirm(`Overwrite tags in ${paths.length} files?`))return;
     save.disabled=true;
     try{await post('/api/tags',{paths,fields,custom,autonumber:!!(auto&&auto.checked)});
-      toast(`Saved ${paths.length} file${paths.length>1?'s':''}`);const keep=new Set(sel);
-      await go(cwd);keep.forEach(p=>sel.add(p));refreshRows();editor();
+      toast(`Saved ${paths.length} file${paths.length>1?'s':''}`);await reload();
     }catch(e){toast(e.message,1);save.disabled=false}
-  };
-  $('#ren').onclick=async()=>{
-    if(dirty.size)return toast('Save your changes first, then rename',1);
-    try{
-      const plan=await post('/api/rename',{paths,dry:true});
-      const ok=plan.filter(r=>r.status==='ok'),skipped=plan.filter(r=>r.status!=='ok'&&r.status!=='unchanged');
-      if(!ok.length)return toast(skipped.length?`Nothing renamed: ${skipped[0].status}`:'File names already match',1);
-      const base=p=>p.split('/').pop();
-      if(!confirm(`Rename ${ok.length} file${ok.length>1?'s':''}?\n\n${base(ok[0].old)}\n-> ${base(ok[0].new)}`+(skipped.length?`\n\n${skipped.length} will be skipped (missing track, artist or title, or the name already exists).`:'')))return;
-      const res=await post('/api/rename',{paths});
-      await go(cwd);res.forEach(r=>sel.add(r.new));refreshRows();editor();
-      toast(`Renamed ${res.filter(r=>r.status==='ok').length} file(s)`);
-    }catch(e){toast(e.message,1)}
-  };
-  $('#wipe').onclick=async()=>{
-    if(!confirm(`Clear comment, lyrics and custom fields on ${paths.length} file${paths.length>1?'s':''}? This can't be undone.`))return;
-    try{await post('/api/tags',{paths,fields:{comment:'',lyrics:''},custom:{}});toast('Cleared');
-      const keep=new Set(sel);await go(cwd);keep.forEach(p=>sel.add(p));refreshRows();editor();
-    }catch(e){toast(e.message,1)}
   };
   const upload=async f=>{
     if(!f)return;
     if(paths.length>1&&!confirm(`Set this cover on ${paths.length} files?`))return;
     const fd=new FormData();fd.append('paths',JSON.stringify(paths));if(f!=='remove')fd.append('image',f);
     try{await api('/api/cover',{method:'POST',body:fd});toast(f==='remove'?'Cover removed':'Cover saved');
-      const keep=new Set(sel);await go(cwd);keep.forEach(p=>sel.add(p));refreshRows();editor();
+      await reload();
     }catch(e){toast(e.message,1)}
   };
   $('#pick').onclick=()=>$('#file').click();
@@ -192,57 +222,8 @@ function bindEditor(paths,multi){
   c.ondragover=e=>{e.preventDefault();c.classList.add('drag')};
   c.ondragleave=()=>c.classList.remove('drag');
   c.ondrop=e=>{e.preventDefault();c.classList.remove('drag');upload(e.dataTransfer.files[0])};
-
-  const mb=$('#mb'),box=$('#mb-res'),info={},FILL=['title','artist','album','date','track','genre'],SURE=['title','artist'];
-  const sty='background:var(--bg);color:var(--ink);border:1px solid var(--line);border-radius:6px;padding:6px 8px;width:100%';
-  mb.onclick=async()=>{
-    if(dirty.size)return toast('Save your changes first, then look up',1);
-    let stop=false;const rows=[];mb.disabled=true;
-    box.innerHTML='<div class="mute"><span id="mbp"></span> <button class="b" id="mbx">Cancel</button></div>';
-    $('#mbx').onclick=()=>{stop=true};
-    for(let i=0;i<paths.length&&!stop;i++){
-      $('#mbp').textContent=`Looking up ${i+1} of ${paths.length}…`;
-      const t=tags[i];let c=[];
-      if(t.title&&t.artist)try{c=await post('/api/lookup',{title:t.title,artist:t.artist,album:t.album,n:30})}catch(e){}
-      rows.push(c);
-    }
-    mb.disabled=false;
-    if(stop){box.innerHTML='';return}
-    review(rows);
-  };
-  function review(rows){
-    const rel=new Map();
-    rows.forEach((c,i)=>c.forEach((x,r)=>{
-      const e=rel.get(x.release_id)||{x,n:0,rank:0,by:{}};
-      if(!e.by[i]){e.by[i]=x;e.n++;e.rank+=r}
-      rel.set(x.release_id,e)}));
-    const opts=[...rel.values()].sort((a,b)=>b.n-a.n||a.rank/a.n-b.rank/b.n).slice(0,15);
-    if(!opts.length){box.innerHTML='<div class="mute">No good matches found. Check Title and Artist.</div>';return}
-    box.innerHTML=`<label class="w">Release<select id="mbsel" style="${sty}">${opts.map((o,k)=>`<option value="${k}">${esc(o.x.album)} · ${esc(o.x.albumartist)} (${esc(o.x.date)||'?'} ${esc(o.x.country)}) · ${o.n}/${paths.length} files</option>`).join('')}</select></label>
-      <label class="chk"><input type="checkbox" id="mbow"> Also overwrite existing album, year, track and genre</label><table id="mbtab"></table><button class="b p" id="mbgo">Apply to empty fields</button>`;
-    let plan=[];
-    const draw=async k=>{
-      const o=opts[k],id=o.x.release_id;$('#mbgo').disabled=true;
-      if(!info[id])try{info[id]=await api('/api/lookup/release?id='+id)}catch(e){info[id]={}}
-      plan=paths.map((p,i)=>{const x=o.by[i];if(!x)return{p,none:1,f:{}};
-        const f={},ow=$('#mbow').checked;FILL.forEach(key=>{let v=x[key]||info[id][key];if(!v)return;
-          let cur=String(tags[i][key]||'');
-          if(key==='date'){v=v.slice(0,4);cur=cur.slice(0,4)}if(key==='track'){v=v.split('/')[0];cur=cur.split('/')[0]}
-          if(v&&v!==cur&&(ow||SURE.includes(key)||!cur))f[key]=v});return{p,f}});
-      $('#mbtab').innerHTML=plan.map(r=>`<tr><td>${esc(files.find(f=>f.path===r.p).name)}</td><td class="mute" style="white-space:normal;max-width:none">${r.none?'No match in this release':Object.keys(r.f).length?Object.entries(r.f).map(([a,b])=>a+': '+esc(b)).join(' · '):'Nothing to fill'}</td></tr>`).join('');
-      $('#mbgo').disabled=!plan.some(r=>Object.keys(r.f).length);
-    };
-    $('#mbsel').onchange=e=>draw(+e.target.value);$('#mbow').onchange=()=>draw(+$('#mbsel').value);
-    $('#mbgo').onclick=async()=>{
-      const items=plan.filter(r=>Object.keys(r.f).length).map(r=>({path:r.p,fields:r.f}));
-      try{await post('/api/tags/fill',{items,overwrite:$('#mbow').checked?FILL:SURE});toast(`Filled ${items.length} file${items.length>1?'s':''}`);
-        const keep=new Set(sel);await go(cwd);keep.forEach(p=>sel.add(p));refreshRows();editor();
-      }catch(e){toast(e.message,1)}
-    };
-    draw(0);
-  }
 }
-go('');
+loadLib().then(()=>show('Songs')).catch(e=>toast(e.message,1));
 </script>
 </body>
 </html>
