@@ -177,6 +177,7 @@ async function editor(){
     ${multi?'':`<span class="mute">${one.info.length?Math.floor(one.info.length/60)+':'+String(one.info.length%60).padStart(2,'0'):''} ${one.info.bitrate?'· '+one.info.bitrate+' kbps':''}</span>`}
     <button class="b" id="pick">Choose cover…</button><button class="b" id="rmcov">Remove cover</button>
     <input type="file" id="file" accept="image/jpeg,image/png" hidden></div></div>
+  ${multi?'':`<audio controls preload="none" style="width:100%;flex:none" src="/api/audio?path=${encodeURIComponent(paths[0])}"></audio>`}
   <div class="grid">${FIELDS.map(f=>inp(...f)).join('')}
   <label class="w">Comment<textarea data-k="comment" placeholder="${val('comment')===null?'Different in each file':''}">${esc(val('comment')??'')}</textarea></label>
   <label class="w">Lyrics<textarea data-k="lyrics" rows="4" placeholder="${val('lyrics')===null?'Different in each file':''}">${esc(val('lyrics')??'')}</textarea></label></div>`;
