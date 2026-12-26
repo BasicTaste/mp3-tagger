@@ -56,7 +56,7 @@ details table td{padding:2px 6px;font-size:12px;max-width:none;white-space:norma
 </style>
 </head>
 <body>
-<header><h1>MP3 Tagger</h1><nav id="crumbs"></nav><input type="text" id="q" placeholder="Search title, artist, album, genre"></header>
+<header><h1>MP3 Tagger</h1><nav id="crumbs"></nav><input type="text" id="q" placeholder="Search title, artist, album, genre"><form method="post" action="/logout"><button class="b">Sign out</button></form></header>
 <main>
 <nav id="nav"></nav>
 <section>
@@ -73,7 +73,7 @@ const $=s=>document.querySelector(s);
 let cwd='',files=[],sel=new Set(),last=null,dirty=new Set(),tags=[];
 const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 function toast(m,err){const t=$('#toast');t.textContent=m;t.className='show'+(err?' err':'');clearTimeout(toast.h);toast.h=setTimeout(()=>t.className='',2800)}
-async function api(u,o){const r=await fetch(u,o);if(!r.ok)throw new Error((await r.text()).replace(/<[^>]+>/g,'').trim().slice(0,160)||r.status);return r.json()}
+async function api(u,o){const r=await fetch(u,o);if(r.status===401)location.href='/login';if(!r.ok)throw new Error((await r.text()).replace(/<[^>]+>/g,'').trim().slice(0,160)||r.status);return r.json()}
 const post=(u,b)=>api(u,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b)});
 
 const VIEWS=['Songs','Artists','Albums','Genres','Duplicates','Folders'];
@@ -87,10 +87,11 @@ const dupKey=t=>norm(t.title)?norm(t.title)+'|'+norm(t.artist):'';
 function duplicates(list){const n=new Map();lib.forEach(t=>n.set(dupKey(t),(n.get(dupKey(t))||0)+1));return list.filter(t=>dupKey(t)&&n.get(dupKey(t))>1)}
 const albumOrder=(a,b)=>cmp(alb(a),alb(b))||cmp(a.disc,b.disc)||cmp(a.track,b.track);
 
-async function loadLib(rescan){
+async function loadLib(rescan,wait=rescan){
   const d=await api('/api/library'+(rescan?'?rescan=1':''));
-  if(d.running){$('#count').textContent=`Scanning library… ${d.done} songs`;await new Promise(r=>setTimeout(r,1500));return loadLib()}
+  if(d.running&&(wait||!d.ready)){$('#count').textContent=`Scanning library… ${d.done} songs`;await new Promise(r=>setTimeout(r,1500));return loadLib(false,wait)}
   lib=d.tracks;
+  if(d.running)setTimeout(()=>loadLib().then(renderList).catch(()=>{}),5000);
 }
 async function loadDir(path){const d=await api('/api/list?path='+encodeURIComponent(path));cwd=d.path;dirs=d.dirs;files=d.files}
 function show(v,p={}){view=v;pick=p;letter='';sel.clear();last=null;if(p.album!==undefined){sort='track';asc=1}else if(v==='Songs'){sort='title';asc=1}renderList();editor()}
