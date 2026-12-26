@@ -269,6 +269,14 @@ def write_tags():
     return jsonify(ok=True, count=len(paths))
 
 
+@app.get("/api/audio")
+def audio():
+    p = safe(request.args.get("path", ""))
+    if not p.lower().endswith(".mp3") or not os.path.isfile(p):
+        abort(404)
+    return send_file(p, mimetype="audio/mpeg", conditional=True)
+
+
 @app.get("/api/cover")
 def get_cover():
     t = load(safe(request.args["path"]))
