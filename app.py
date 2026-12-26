@@ -44,6 +44,11 @@ def row(p):
     r = {k: g(TEXT[k]) for k in ("title", "artist", "album", "albumartist", "track", "disc")}
     r.update(path=relpath(p), name=os.path.basename(p), year=g("TDRC")[:4],
              genres=t["TCON"].genres if "TCON" in t else [], has_cover=bool(t.getall("APIC")))
+    r["size"] = os.path.getsize(p)
+    try:
+        r["length"] = round(MP3(p).info.length)
+    except Exception:
+        r["length"] = 0
     return r
 
 
@@ -127,10 +132,9 @@ def list_dir():
             dirs.append({"name": e.name, "path": relpath(e.path)})
         elif e.name.lower().endswith(".mp3"):
             try:
-                t = read_tags(e.path)
-            except Exception as ex:
-                t = {"title": "", "artist": "", "album": "", "track": "", "has_cover": False, "error": str(ex)}
-            files.append({"name": e.name, "path": relpath(e.path), **{k: t.get(k) for k in ("title", "artist", "album", "track", "has_cover")}})
+                files.append(row(e.path))
+            except Exception:
+                files.append({"name": e.name, "path": relpath(e.path), "genres": []})
     return jsonify(path=relpath(p), dirs=dirs, files=files)
 
 
@@ -203,4 +207,15 @@ def set_cover():
             t.add(APIC(encoding=3, mime=mime, type=3, desc="Cover", data=data))
         t.save(p, v2_version=4)
         INDEX[relpath(p)] = row(p)
+    return jsonify(ok=True, count=len(paths))
+
+
+@app.post("/api/delete")
+def delete_files():
+    paths = [safe(r) for r in request.get_json()["paths"]]
+    if any(not p.lower().endswith(".mp3") or not os.path.isfile(p) for p in paths):
+        abort(400, "Only existing MP3 files can be deleted")
+    for p in paths:
+        os.remove(p)
+        INDEX.pop(relpath(p), None)
     return jsonify(ok=True, count=len(paths))
