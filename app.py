@@ -5,10 +5,73 @@ from mutagen.id3 import ID3, ID3NoHeaderError, APIC, COMM, USLT, TXXX
 from mutagen.mp3 import MP3
 import io
 import threading
+import hashlib
+import hmac
+import json
+import secrets
+import sqlite3
+import time
+from contextlib import closing
+from datetime import timedelta
+from flask import redirect, session
 
 ROOT = os.path.realpath(os.environ.get("MUSIC_DIR", "/music"))
 app = Flask(__name__, static_folder="static")
 app.config["MAX_CONTENT_LENGTH"] = 25 * 1024 * 1024
+
+DATA = os.environ.get("DATA_DIR", "/data")
+USER = os.environ.get("APP_USER", "admin")
+PASSWORD = os.environ.get("APP_PASSWORD", "")
+if PASSWORD in ("", "CHANGE_ME"):
+    raise SystemExit("Set APP_PASSWORD to your own password")
+
+os.makedirs(DATA, exist_ok=True)
+try:
+    with open(os.path.join(DATA, "secret"), "x") as f:
+        f.write(secrets.token_hex(32))
+except FileExistsError:
+    pass
+with open(os.path.join(DATA, "secret")) as f:
+    app.secret_key = f.read()
+app.config.update(SESSION_COOKIE_SAMESITE="Strict", PERMANENT_SESSION_LIFETIME=timedelta(days=30))
+TOKEN = hmac.new(app.secret_key.encode(), f"{USER}\0{PASSWORD}".encode(), hashlib.sha256).hexdigest()
+FAILS = threading.Lock()
+
+LOGIN = """<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Sign in</title>
+<style>body{background:#1d1d1d;color:#eee;font:16px system-ui;display:grid;place-items:center;height:90vh}form{display:grid;gap:10px;width:240px}input,button{font:inherit;padding:8px}button{background:#f0a030;border:0}</style>
+<form method="post"><h2>MP3 Tagger</h2><input name="user" placeholder="Username" autocomplete="username" required><input name="password" type="password" placeholder="Password" autocomplete="current-password" required><button>Sign in</button><div>{error}</div></form>"""
+
+
+@app.before_request
+def require_login():
+    if request.endpoint == "login" or session.get("token") == TOKEN:
+        return None
+    if request.path.startswith("/api/"):
+        abort(401, "Please sign in")
+    return redirect("/login")
+
+
+@app.route("/login", methods=["GET", "POST"])
+def login():
+    error = ""
+    if request.method == "POST":
+        ok_user = hmac.compare_digest(request.form.get("user", "").encode(), USER.encode())
+        ok_pass = hmac.compare_digest(request.form.get("password", "").encode(), PASSWORD.encode())
+        if ok_user and ok_pass:
+            session.permanent = True
+            session["token"] = TOKEN
+            return redirect("/")
+        with FAILS:
+            time.sleep(1)
+        error = "Wrong username or password"
+    return LOGIN.replace("{error}", error)
+
+
+@app.post("/logout")
+def logout():
+    session.clear()
+    return redirect("/login")
+
 
 TEXT = {
     "title": "TIT2", "artist": "TPE1", "album": "TALB", "albumartist": "TPE2",
@@ -38,13 +101,36 @@ def relpath(p):
 INDEX, SCAN, LOCK = {}, {"running": False, "done": 0, "ready": False}, threading.Lock()
 
 
+DB = os.path.join(DATA, "cache.db")
+
+
+def db(sql, args=()):
+    with closing(sqlite3.connect(DB, timeout=30)) as c, c:
+        return c.execute(sql, args).fetchall()
+
+
+db("CREATE TABLE IF NOT EXISTS tracks (path TEXT PRIMARY KEY, data TEXT NOT NULL)")
+INDEX.update((p, json.loads(d)) for p, d in db("SELECT path, data FROM tracks"))
+
+
+def put(r):
+    INDEX[r["path"]] = r
+    db("INSERT OR REPLACE INTO tracks VALUES (?, ?)", (r["path"], json.dumps(r)))
+
+
+def drop(path):
+    INDEX.pop(path, None)
+    db("DELETE FROM tracks WHERE path = ?", (path,))
+
+
 def row(p):
+    st = os.stat(p)
     t = load(p)
     g = lambda f: "; ".join(map(str, t[f].text)) if f in t else ""
     r = {k: g(TEXT[k]) for k in ("title", "artist", "album", "albumartist", "track", "disc")}
     r.update(path=relpath(p), name=os.path.basename(p), year=g("TDRC")[:4],
              genres=t["TCON"].genres if "TCON" in t else [], has_cover=bool(t.getall("APIC")))
-    r["size"] = os.path.getsize(p)
+    r.update(size=st.st_size, mtime=st.st_mtime_ns)
     try:
         r["length"] = round(MP3(p).info.length)
     except Exception:
@@ -62,14 +148,17 @@ def scan():
                     continue
                 p = os.path.join(base, n)
                 try:
-                    r = row(safe(relpath(p)))
+                    path = relpath(safe(relpath(p)))
+                    st, old = os.stat(p), INDEX.get(path)
+                    if not old or (old.get("mtime"), old.get("size")) != (st.st_mtime_ns, st.st_size):
+                        put(row(safe(path)))
                 except Exception:
-                    r = {"path": relpath(p), "name": n, "genres": []}
-                INDEX[r["path"]] = r
-                seen.add(r["path"])
+                    path = relpath(p)
+                    put({"path": path, "name": n, "genres": []})
+                seen.add(path)
                 SCAN["done"] = len(seen)
         for k in set(INDEX) - seen:
-            INDEX.pop(k, None)
+            drop(k)
         SCAN["ready"] = True
     finally:
         SCAN["running"] = False
@@ -82,13 +171,17 @@ def start_scan():
             threading.Thread(target=scan, daemon=True).start()
 
 
+start_scan()
+
+
 @app.get("/api/library")
 def library():
     if request.args.get("rescan") or not (SCAN["ready"] or SCAN["running"]):
         start_scan()
-    return jsonify(**SCAN, tracks=[] if SCAN["running"] else list(INDEX.values()))
+    return jsonify(**SCAN, tracks=list(INDEX.values()) if SCAN["ready"] else [])
 
 
+SCAN["ready"] = bool(INDEX)
 def read_tags(p):
     t = load(p)
     d = {k: ("; ".join(map(str, t[f].text)) if f in t else "") for k, f in TEXT.items()}
@@ -172,7 +265,7 @@ def write_tags():
                 if d and v:
                     t.add(TXXX(encoding=3, desc=d, text=[v]))
         t.save(p, v2_version=4)
-        INDEX[relpath(p)] = row(p)
+        put(row(p))
     return jsonify(ok=True, count=len(paths))
 
 
@@ -206,7 +299,7 @@ def set_cover():
         if data:
             t.add(APIC(encoding=3, mime=mime, type=3, desc="Cover", data=data))
         t.save(p, v2_version=4)
-        INDEX[relpath(p)] = row(p)
+        put(row(p))
     return jsonify(ok=True, count=len(paths))
 
 
@@ -217,5 +310,5 @@ def delete_files():
         abort(400, "Only existing MP3 files can be deleted")
     for p in paths:
         os.remove(p)
-        INDEX.pop(relpath(p), None)
+        drop(relpath(p))
     return jsonify(ok=True, count=len(paths))
