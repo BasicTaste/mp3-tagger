@@ -62,7 +62,7 @@ details table td{padding:2px 6px;font-size:12px;max-width:none;white-space:norma
 <section>
   <div class="bar"><button class="b" id="all">Select all</button><button class="b" id="none">Clear</button><button class="b" id="rescan">Rescan library</button><span id="letters"></span><span class="mute" id="count"></span></div>
   <div id="cards"></div>
-  <table><thead><tr id="head"><th></th><th data-s="track">#</th><th data-s="title">Title</th><th data-s="artist">Artist</th><th data-s="album">Album</th><th data-s="year">Year</th><th data-s="genres">Genre</th><th data-s="name">File</th></tr></thead><tbody id="rows"></tbody></table>
+  <table><thead><tr id="head"><th></th><th data-s="track">#</th><th data-s="title">Title</th><th data-s="artist">Artist</th><th data-s="album">Album</th><th data-s="year">Year</th><th data-s="genres">Genre</th><th data-s="length">Length</th><th data-s="size">Size</th><th data-s="name">File</th></tr></thead><tbody id="rows"></tbody></table>
 </section>
 <aside><div id="ed"><div class="empty">Select one or more files to edit their tags.<br>Cmd/Ctrl-click to add songs, Shift-click for a range.</div></div></aside>
 </main>
@@ -76,12 +76,15 @@ function toast(m,err){const t=$('#toast');t.textContent=m;t.className='show'+(er
 async function api(u,o){const r=await fetch(u,o);if(!r.ok)throw new Error((await r.text()).replace(/<[^>]+>/g,'').trim().slice(0,160)||r.status);return r.json()}
 const post=(u,b)=>api(u,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b)});
 
-const VIEWS=['Songs','Artists','Albums','Genres','Folders'];
+const VIEWS=['Songs','Artists','Albums','Genres','Duplicates','Folders'];
 let lib=[],view='Songs',pick={},letter='',sort='title',asc=1,dirs=[],ver=Date.now();
 const who=t=>t.albumartist||t.artist||'Unknown artist';
 const alb=t=>t.album||'Unknown album';
 const gen=t=>t.genres&&t.genres.length?t.genres:['No genre'];
 const cmp=(a,b)=>String(a??'').localeCompare(String(b??''),undefined,{numeric:true,sensitivity:'base'});
+const norm=s=>String(s||'').normalize('NFD').replace(/\p{M}/gu,'').toLowerCase().replace(/[^\p{L}\p{N}]+/gu,' ').trim();
+const dupKey=t=>norm(t.title)?norm(t.title)+'|'+norm(t.artist):'';
+function duplicates(list){const n=new Map();lib.forEach(t=>n.set(dupKey(t),(n.get(dupKey(t))||0)+1));return list.filter(t=>dupKey(t)&&n.get(dupKey(t))>1)}
 const albumOrder=(a,b)=>cmp(alb(a),alb(b))||cmp(a.disc,b.disc)||cmp(a.track,b.track);
 
 async function loadLib(rescan){
@@ -112,7 +115,8 @@ function renderList(){
   else{
     list=lib.filter(t=>(pick.artist===undefined||who(t)===pick.artist)&&(pick.album===undefined||alb(t)===pick.album)&&(pick.genre===undefined||gen(t).includes(pick.genre))&&(!q||[t.title,t.artist,t.albumartist,t.album,t.name,...t.genres].join(' ').toLowerCase().includes(q)));
     const top=pick.artist===undefined&&pick.album===undefined&&pick.genre===undefined;
-    if(top&&view==='Artists'){cards=group(list,who).map(([a,ts])=>[a,card(a,`${ts.length} songs`,ts.find(t=>t.has_cover),{v:view,artist:a})]);table=false;abc=true}
+    if(view==='Duplicates')list=duplicates(list);
+    else if(top&&view==='Artists'){cards=group(list,who).map(([a,ts])=>[a,card(a,`${ts.length} songs`,ts.find(t=>t.has_cover),{v:view,artist:a})]);table=false;abc=true}
     else if(top&&view==='Genres'){cards=group(list,gen).map(([g,ts])=>[g,card(g,`${ts.length} songs`,ts.find(t=>t.has_cover),{v:view,genre:g})]);table=false;abc=true}
     else if(top&&view==='Albums'){cards=albumCards(list);table=false;abc=true}
     else{if(pick.album===undefined&&(pick.artist!==undefined||pick.genre!==undefined))cards=albumCards(list);abc=top}
@@ -124,16 +128,16 @@ function renderList(){
   document.querySelector('section table').hidden=!table;
   if(!folder){
     const key=t=>sort==='genres'?gen(t)[0]:t[sort];
-    files=table?[...list].sort((a,b)=>asc*(sort==='track'?albumOrder(a,b):cmp(key(a),key(b))||albumOrder(a,b))):[];
+    files=table?[...list].sort((a,b)=>view==='Duplicates'?cmp(dupKey(a),dupKey(b))||albumOrder(a,b):asc*(sort==='track'?albumOrder(a,b):cmp(key(a),key(b))||albumOrder(a,b))):[];
     sel=new Set(files.filter(f=>sel.has(f.path)).map(f=>f.path));
   }
   let h='';
   if(folder){
-    if(cwd)h+=`<tr class="d" data-p="${esc(cwd.split('/').slice(0,-1).join('/'))}"><td></td><td colspan="7">..</td></tr>`;
-    dirs.forEach(d=>h+=`<tr class="d" data-p="${esc(d.path)}"><td></td><td colspan="7">${esc(d.name)}/</td></tr>`);
+    if(cwd)h+=`<tr class="d" data-p="${esc(cwd.split('/').slice(0,-1).join('/'))}"><td></td><td colspan="9">..</td></tr>`;
+    dirs.forEach(d=>h+=`<tr class="d" data-p="${esc(d.path)}"><td></td><td colspan="9">${esc(d.name)}/</td></tr>`);
   }
-  files.forEach((f,i)=>h+=`<tr class="f ${sel.has(f.path)?'on':''}" data-i="${i}"><td><input type="checkbox" ${sel.has(f.path)?'checked':''} tabindex="-1"></td><td>${esc(f.track)}</td><td>${esc(f.title)}</td><td>${esc(f.artist)}</td><td>${esc(f.album)}</td><td>${esc(f.year)}</td><td>${esc((f.genres||[]).join(', '))}</td><td class="mute">${esc(f.name)}</td></tr>`);
-  $('#rows').innerHTML=h||'<tr><td colspan="8" class="empty">No songs here.</td></tr>';
+  files.forEach((f,i)=>h+=`<tr class="f ${sel.has(f.path)?'on':''}" data-i="${i}"><td><input type="checkbox" ${sel.has(f.path)?'checked':''} tabindex="-1"></td><td>${esc(f.track)}</td><td>${esc(f.title)}</td><td>${esc(f.artist)}</td><td>${esc(f.album)}</td><td>${esc(f.year)}</td><td>${esc((f.genres||[]).join(', '))}</td><td>${f.length?Math.floor(f.length/60)+':'+String(f.length%60).padStart(2,'0'):''}</td><td>${f.size?(f.size/1048576).toFixed(1)+' MB':''}</td><td class="mute" title="${esc(f.path)}">${esc(f.path)}</td></tr>`);
+  $('#rows').innerHTML=h||'<tr><td colspan="10" class="empty">No songs here.</td></tr>';
   $('#count').textContent=table?`${sel.size} of ${files.length} selected`:`${cards.length} ${view.toLowerCase()}`;
 }
 $('#nav').onclick=e=>{const v=e.target.dataset.v;if(!v)return;$('#q').value='';v==='Folders'?go(''):show(v)};
@@ -182,6 +186,8 @@ async function editor(){
     <details><summary>All frames in this file (${one.frames.length})</summary><table>${one.frames.map(f=>`<tr><td><b>${f.id}</b></td><td>${esc(f.text)}</td></tr>`).join('')}</table></details>`;
   }
   h+=`<button class="b p" id="save" disabled>Save changes</button>`;
+  if(!multi)h+=`<button class="b" id="ddg">Search on DuckDuckGo</button>`;
+  h+=`<button class="b" id="del" style="color:#ff8a80">Delete ${multi?paths.length+' files':'file'}</button>`;
   ed.innerHTML=h;bindEditor(paths,multi);setCover(paths[0]);
 }
 function setCover(p){
@@ -195,6 +201,16 @@ function setCover(p){
 function bindEditor(paths,multi){
   const save=$('#save');
   $('#ed').oninput=e=>{const k=e.target.dataset.k;if(!k)return;dirty.add(k);e.target.classList.add('dirty');save.disabled=false};
+  const ddg=$('#ddg');if(ddg)ddg.onclick=()=>{
+    const q=['title','artist','album'].map(k=>$(`#ed [data-k="${k}"]`).value.trim()).filter(Boolean).join(' ')||paths[0].split('/').pop().replace(/\.mp3$/i,'');
+    window.open('https://duckduckgo.com/?q='+encodeURIComponent(q),'_blank','noopener');
+  };
+  $('#del').onclick=async()=>{
+    const names=paths.slice(0,8).join('\n')+(paths.length>8?`\n…and ${paths.length-8} more`:'');
+    if(!confirm(`Permanently delete ${paths.length} file${paths.length>1?'s':''}? This cannot be undone.\n\n${names}`))return;
+    try{await post('/api/delete',{paths});toast(`Deleted ${paths.length} file${paths.length>1?'s':''}`)}catch(e){toast(e.message,1)}
+    sel.clear();await reload();
+  };
   const auto=$('#auto');if(auto)auto.onchange=()=>{save.disabled=!(dirty.size||auto.checked)};
   save.onclick=async()=>{
     const fields={};let custom;
